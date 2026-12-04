@@ -17,6 +17,7 @@ import {
   NOT_A_TOWN_OUTING,
   parseAi1ecMonth,
   parseAverittPerformances,
+  parseCommons,
   parseFestivalDates,
   parseGrowthZoneDetail,
   parseRevize,
@@ -47,7 +48,9 @@ export type SourceKind =
   /** A Revize city or library website's calendar feed (JSON, with repeating entries). */
   | "revize"
   /** An All-in-One Event Calendar month page (WordPress). */
-  | "ai1ec";
+  | "ai1ec"
+  /** Every verified town on Commons, one feed (each event names its town). */
+  | "commons";
 
 export type SourceDef = {
   id: string;
@@ -93,6 +96,8 @@ const OHOOPEE_BRANCHES: Record<string, RevizePlace> = {
 };
 
 export const SOURCES: SourceDef[] = [
+  // Towns that post their own events on Commons, with account-free sign-ups. One feed covers every verified town.
+  { id: "commons", kind: "commons", name: "Town calendars on Commons", url: "https://commons.unitedundergod.org", base: "https://commons.unitedundergod.org/api/public/events?state=GA&days=90", lat: 32.9, lon: -83.4, city: "", reachMi: 320 },
   { id: "gaparks", kind: "gaparks", name: "Georgia State Parks", url: "https://explore.gastateparks.org/events", lat: 32.9, lon: -83.4, city: "", reachMi: 320 },
   { id: "pal", kind: "pal", name: "The Pal Theatre", url: "https://thepaltheatre.com/shows-events/", lat: 32.2177, lon: -82.4134, city: "Vidalia", reachMi: 1 },
   { id: "toombs", kind: "tribe", name: "Toombs County", url: "https://toombscountyga.gov/events/", base: "https://toombscountyga.gov", lat: 32.2043, lon: -82.3218, city: "Lyons", reachMi: 15 },
@@ -289,6 +294,25 @@ async function fetchAi1ec(src: SourceDef, fromKey: string, toKey: string, tz: st
   return inRange(list, fromKey, toKey, tz);
 }
 
+async function fetchCommons(src: SourceDef, fromKey: string, toKey: string, tz: string): Promise<PublicEvent[]> {
+  const json = JSON.parse(await getText(src.base!));
+  // An error page is not an empty calendar: fail, so the last good listings stay up.
+  if (!json || json.ok !== true || !Array.isArray(json.events)) throw new Error("Commons feed was not a list");
+  const out: PublicEvent[] = [];
+  for (const { event, where } of parseCommons(json, { id: src.id }, fromKey, toKey, tz)) {
+    for (const q of where) {
+      const hit = await geocodeAddress(q);
+      if (hit) {
+        [event.lat, event.lon] = hit;
+        break;
+      }
+    }
+    // Without a place on the map it can't be shown by distance; skip it rather than guess.
+    if (event.lat != null) out.push(event);
+  }
+  return out;
+}
+
 async function fetchGaParks(fromKey: string, toKey: string, tz: string): Promise<PublicEvent[]> {
   // One page per week; each holds ~150 rows starting at `startdate`.
   const starts = [fromKey];
@@ -434,6 +458,8 @@ function loaderFor(def: SourceDef, fromKey: string, toKey: string, tz: string): 
       return () => fetchRevize(def, fromKey, toKey, tz);
     case "ai1ec":
       return () => fetchAi1ec(def, fromKey, toKey, tz);
+    case "commons":
+      return () => fetchCommons(def, fromKey, toKey, tz);
     default:
       return () => fetchPal(tz);
   }

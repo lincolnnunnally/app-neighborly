@@ -589,3 +589,73 @@ export function parseAi1ecMonth(html: string, o: Ai1ecOptions, tz = DEFAULT_TZ):
 /** Continuing-ed classes, tests and office notices are not weekend outings. */
 export const NOT_A_PUBLIC_OUTING =
   /\b(class(es)?|course|test(ing)?|exam|hiset|ged|registration|register|payment|deadline|orientation|advisement|semester|withdraw|drop\/add|financial aid|certification|certificate|cpr|cna|phlebotomy|training|closed|holiday|board meeting|webinar|info(rmation)? session|online|continuing ed(ucation)?|osha|casualty care|first aid|cdl|forklift|welding|hvac|nursing)\b/i;
+
+/* ------------------------------------------------- Commons town calendars */
+
+/**
+ * One feed for every verified town on Commons (`/api/public/events`). Each
+ * event names the town that posts it, so a new town shows up here without a
+ * new source. `where` is what to geocode, best first: the event's own place
+ * in its town, then the town hall's address. Events with no start are dropped.
+ */
+export type CommonsEvent = { event: PublicEvent; where: string[] };
+
+export function commonsTown(address: string | null, place: string | null): string {
+  const p = String(place || "").trim();
+  if (p && !/^\d{5}$/.test(p)) return p.replace(/,\s*[A-Z]{2}$/, "");
+  const parts = String(address || "").split(",").map((s) => s.trim()).filter(Boolean);
+  // "100 Main Street, Lyons, GA 30436" -> "Lyons"
+  return parts.length >= 3 ? parts[parts.length - 2] : "";
+}
+
+export function parseCommons(json: unknown, o: { id: string }, fromKey: string, toKey: string, tz = DEFAULT_TZ): CommonsEvent[] {
+  const list = (json as { events?: unknown })?.events;
+  if (!Array.isArray(list)) return [];
+  const lo = keyStartMs(fromKey, tz);
+  const hi = keyStartMs(addDaysKey(toKey, 1), tz);
+  const out: CommonsEvent[] = [];
+  for (const raw of list as Record<string, unknown>[]) {
+    const startMs = Date.parse(String(raw.startsAt ?? ""));
+    if (!Number.isFinite(startMs)) continue;
+    const endParsed = raw.endsAt ? Date.parse(String(raw.endsAt)) : NaN;
+    const endMs = Number.isFinite(endParsed) && endParsed > startMs ? endParsed : null;
+    if (startMs >= hi || (endMs ?? startMs) < lo) continue;
+    const gov = (raw.government ?? {}) as Record<string, unknown>;
+    const govName = String(gov.name ?? "").trim();
+    const state = String(gov.state ?? "").trim();
+    const city = commonsTown(gov.address ? String(gov.address) : null, gov.place ? String(gov.place) : null);
+    const title = String(raw.title ?? "").trim();
+    const url = String(raw.url ?? "");
+    if (!title || !/^https:\/\//.test(url)) continue;
+    const location = String(raw.location ?? "").trim();
+    const summary = String(raw.summary ?? "").replace(/\s+/g, " ").trim().slice(0, 400);
+    const where = [
+      location && city ? `${location}, ${city}, ${state}` : "",
+      gov.address ? String(gov.address) : "",
+      city ? `City Hall, ${city}, ${state}` : "",
+    ].filter(Boolean);
+    out.push({
+      event: {
+        id: `${o.id}:${String(raw.id ?? title)}`,
+        title,
+        startMs,
+        endMs,
+        allDay: false,
+        multiDay: endMs !== null && endMs - startMs > 20 * 3600 * 1000,
+        venue: location,
+        city,
+        lat: null,
+        lon: null,
+        url,
+        image: typeof raw.image === "string" && /^https:\/\//.test(raw.image) ? raw.image : null,
+        organizer: String(raw.host ?? "").trim() || govName,
+        sourceId: o.id,
+        category: inferCategory(title, summary),
+        free: typeof raw.free === "boolean" ? raw.free : null,
+        summary,
+      },
+      where,
+    });
+  }
+  return out;
+}
