@@ -10,6 +10,8 @@ import {
   parseGrowthZoneDetail,
   parseSimpleCalendar,
   parseRevize,
+  parseCommons,
+  commonsTown,
   parseAi1ecMonth,
   recurrenceDays,
   NOT_A_PUBLIC_OUTING,
@@ -436,4 +438,44 @@ test("Greater Vidalia Chamber calendar: the month page gives day, time, place an
   const all = parseAi1ecMonth(fx("ai1ec-vidalia-chamber.html"), { ...o, drop: undefined }, TZ);
   assert.equal(all.length, 11);
   assert.equal(all.filter((e) => e.allDay).length, 2);
+});
+
+test("Commons: one feed carries every town's own events, placed in that town", () => {
+  const feed = {
+    ok: true,
+    events: [
+      {
+        id: "eve-1",
+        title: "Christmas on Main Street",
+        summary: "Photos with Santa, crafts for kids, hot cocoa and local vendors.",
+        startsAt: "2026-12-12T21:00:00.000Z",
+        endsAt: "2026-12-13T01:00:00.000Z",
+        location: "Main Street",
+        host: "Lyons Main Street",
+        free: true,
+        image: null,
+        government: { name: "City of Lyons", state: "GA", address: "161 N State St, Lyons, GA 30436", place: "30436", url: "https://commons.unitedundergod.org/g/lyons" },
+        url: "https://commons.unitedundergod.org/g/lyons/events/eve-1",
+      },
+      { id: "eve-2", title: "Next month", startsAt: "2027-01-20T21:00:00.000Z", government: { name: "X", state: "GA" }, url: "https://commons.unitedundergod.org/g/x/events/eve-2" },
+      { id: "eve-3", title: "No start", startsAt: null, government: {}, url: "https://commons.unitedundergod.org/g/x/events/eve-3" },
+      { id: "eve-4", title: "Bad link", startsAt: "2026-12-12T21:00:00.000Z", government: {}, url: "javascript:alert(1)" },
+    ],
+  };
+  const out = parseCommons(feed, { id: "commons" }, "2026-12-11", "2026-12-13", TZ);
+  assert.equal(out.length, 1);
+  const { event, where } = out[0];
+  assert.equal(event.id, "commons:eve-1");
+  assert.equal(event.city, "Lyons");
+  assert.equal(event.organizer, "Lyons Main Street");
+  assert.equal(event.free, true);
+  assert.equal(event.lat, null);
+  assert.deepEqual(where, ["Main Street, Lyons, GA", "161 N State St, Lyons, GA 30436", "City Hall, Lyons, GA"]);
+  assert.deepEqual(parseCommons({ error: "down" }, { id: "commons" }, "2026-12-11", "2026-12-13", TZ), []);
+});
+
+test("Commons: the town name comes from the place, else the town hall address", () => {
+  assert.equal(commonsTown("161 N State St, Lyons, GA 30436", "30436"), "Lyons");
+  assert.equal(commonsTown(null, "Vidalia, GA"), "Vidalia");
+  assert.equal(commonsTown("PO Box 1", null), "");
 });
