@@ -93,7 +93,12 @@ export async function geocodeQuery(q: string): Promise<GeoPlace | null> {
 
 export async function reverseGeocode(lat: number, lon: number): Promise<GeoPlace | null> {
   if (!Number.isFinite(lat) || !Number.isFinite(lon)) return null;
-  return toGeo(await townAt("neighborly", lat, lon).catch(() => null));
+  const town = await townAt("neighborly", lat, lon).catch(() => null);
+  if (!town) return null;
+  // Answer with the middle of the town, never the spot the person is standing on: a new board keeps this point.
+  const center = town.zip ? await geocodeQuery(town.zip) : null;
+  if (center) return center;
+  return town.city && town.state ? geocodeQuery(`${town.city}, ${town.state}`) : null;
 }
 
 async function findExisting(
