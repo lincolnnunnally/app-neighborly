@@ -7,6 +7,7 @@
  * here swallows database errors: if the store is down, the live path still works.
  */
 import type { PublicEvent } from "./types";
+import { findPlace } from "../place-lookup";
 
 type Row = Record<string, unknown>;
 
@@ -188,7 +189,7 @@ const geoMemo = ((globalThis as typeof globalThis & { __nbGeoMemo__?: Map<string
   new Map());
 
 /**
- * Street address -> [lat, lon] via the US Census public geocoder, cached in
+ * Street address -> [lat, lon] via the shared address lookup, cached in
  * memory and in venue_geocodes (misses too, so a bad address is asked once).
  */
 export async function geocodeAddress(address: string): Promise<[number, number] | null> {
@@ -208,17 +209,11 @@ export async function geocodeAddress(address: string): Promise<[number, number] 
   }
   let v: [number, number] | null = null;
   try {
-    const url = `https://geocoding.geo.census.gov/geocoder/locations/onelineaddress?address=${encodeURIComponent(address)}&benchmark=Public_AR_Current&format=json`;
-    const res = await fetch(url, {
-      signal: AbortSignal.timeout(6000),
-      headers: { Accept: "application/json", "User-Agent": "Mozilla/5.0 (compatible; NeighborlyEvents/1.0; +https://neighborly.unitedundergod.org)" },
-    });
-    if (!res.ok) return null; // transient: don't cache
-    const json = (await res.json()) as { result?: { addressMatches?: { coordinates?: { x: number; y: number } }[] } };
-    const c = json.result?.addressMatches?.[0]?.coordinates;
-    v = c && Number.isFinite(c.x) && Number.isFinite(c.y) ? [c.y, c.x] : null;
+    // Not marked public: a neighbor may host at home. venue_geocodes above is our own memory of it.
+    const hit = await findPlace("neighborly", { q: address });
+    v = hit?.kind === "address" ? [hit.lat, hit.lng] : null;
   } catch {
-    return null;
+    return null; // could not ask: don't cache
   }
   geoMemo.set(q, v);
   try {
