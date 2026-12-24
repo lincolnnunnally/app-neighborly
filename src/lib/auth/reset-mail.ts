@@ -40,16 +40,20 @@ export async function sendNeighborlyResetMail(opts: {
 
   const title = emailed.sent
     ? `Password reset emailed: ${opts.email}`
-    : `Password reset requested (email not sent): ${opts.email}`;
+    : emailed.maybeSent
+      ? `Password reset requested (email may have arrived): ${opts.email}`
+      : `Password reset requested (email not sent): ${opts.email}`;
   const body = emailed.sent
     ? `Reset email sent to ${opts.email}.`
     : [
         `Reset requested for ${opts.email}.`,
-        `Email send failed: ${emailed.error || "not configured"}.`,
+        emailed.maybeSent
+          ? `Email not confirmed: ${emailed.error}. It may have arrived; ask before sending the link.`
+          : `Email send failed: ${emailed.error || "not configured"}.`,
         `Owner fallback — send this one-hour link yourself: ${opts.url}`,
         resetEmailConfigured()
           ? ""
-          : "RESEND_API_KEY is not on the Neighborly deployment.",
+          : "No email key is on the Neighborly deployment.",
       ]
         .filter(Boolean)
         .join("\n");
@@ -73,6 +77,6 @@ export async function sendNeighborlyResetMail(opts: {
   }
 
   if (!emailed.sent) {
-    console.error("[reset-mail] password reset email not sent", emailed.error);
+    console.error("[reset-mail] password reset email not confirmed as sent", emailed.error);
   }
 }
